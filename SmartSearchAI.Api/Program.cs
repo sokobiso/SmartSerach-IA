@@ -1,0 +1,26 @@
+using SmartSearchAI.Application;
+using SmartSearchAI.Domain;
+using SmartSearchAI.Infrastructure;
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddProblemDetails();
+builder.Services.AddHttpClient<ISearchProvider, SearXngSearchProvider>(c => { c.BaseAddress = new Uri(builder.Configuration["SearXng:Url"] ?? "http://localhost:8080/"); c.Timeout = TimeSpan.FromSeconds(30); });
+builder.Services.AddHttpClient<ILlmService, OllamaService>(c => { c.BaseAddress = new Uri(builder.Configuration["Ollama:Url"] ?? "http://localhost:11434/"); c.Timeout = TimeSpan.FromMinutes(5); });
+builder.Services.AddSingleton<IPromptBuilder, PromptBuilder>();
+builder.Services.AddScoped<ChatService>();
+var app = builder.Build();
+app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    try { await next(context); }
+    catch (OllamaRequestException ex) when (!context.Response.HasStarted)
+    {
+        var status = ex.StatusCode == System.Net.HttpStatusCode.BadRequest ? 400 : 502;
+        await Results.Problem(title: "Erreur Ollama", detail: ex.Message, statusCode: status).ExecuteAsync(context);
+    }
+});
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/api/models", (ILlmService s, CancellationToken ct) => s.ModelsAsync(ct));
+app.MapPost("/api/search", async (SearchRequest r, ISearchProvider s, CancellationToken ct) => string.IsNullOrWhiteSpace(r.Query) || r.Query.Length > 1000 || r.Limit is < 1 or > 20 ? Results.BadRequest("Requête invalide.") : Results.Ok(await s.SearchAsync(r,ct)));
+app.MapPost("/api/ollama", async (LlmRequest r, ILlmService s, CancellationToken ct) => string.IsNullOrWhiteSpace(r.Prompt) || r.Prompt.Length > 16000 || r.ContextSize is < 1024 or > 32768 || r.Temperature is < 0 or > 2 ? Results.BadRequest("Prompt invalide.") : Results.Ok(await s.GenerateAsync(r,ct)));
+app.MapPost("/api/chat", async (ChatRequest r, ChatService s, CancellationToken ct) => string.IsNullOrWhiteSpace(r.Question) || r.Question.Length > 4000 || !Enum.IsDefined(r.Mode) ? Results.BadRequest("Question invalide.") : Results.Ok(await s.AskAsync(r,ct)));
+app.Run();

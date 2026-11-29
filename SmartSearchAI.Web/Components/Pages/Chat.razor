@@ -1,0 +1,41 @@
+@page "/"
+@rendermode InteractiveServer
+@using SmartSearchAI.Domain
+@inject IHttpClientFactory Factory
+<PageTitle>SmartSearch AI</PageTitle>
+<h1>SmartSearch AI</h1>
+<p class="text-muted">Ton assistant de recherche intelligent.</p>
+<p><a href="search">Search Playground</a> · <a href="ollama">Ollama Playground</a></p>
+<label>Mode</label>
+<select class="form-select mb-3" @bind="mode"><option value="@ChatMode.Local">Local — Ollama</option><option value="@ChatMode.Web">Web — SearXNG + Ollama</option></select>
+<label>Modèle</label><input class="form-control mb-3" @bind="model" />
+<label>Question</label><textarea class="form-control mb-3" rows="4" @bind="question"></textarea>
+@if (mode == ChatMode.Web) { <p class="alert alert-warning">La recherche Web envoie des mots-clés aux moteurs externes. Ne saisis aucune donnée confidentielle.</p> }
+<button class="btn btn-primary" disabled="@busy" @onclick="Ask">Rechercher</button>
+<button class="btn btn-outline-secondary" disabled="@(!busy)" @onclick="Stop">Arrêter</button>
+<p role="status">@status</p>
+@if (result is not null) {
+    <article class="card p-4 mt-3"><div style="white-space:pre-wrap">@result.Answer</div><small>@(result.ElapsedMs/1000) s — @result.SearchQuery</small></article>
+    <h3>Sources</h3>
+    @foreach (var s in result.Sources) { <p><a href="@s.Url" target="_blank" rel="noopener noreferrer">[@s.Id] @s.Title</a> — @s.Engine</p> }
+}
+@code {
+    string question = "Quelles sont les nouveautés de .NET 10 ?", model = "qwen2.5:7b", status = "";
+    ChatMode mode = ChatMode.Local;
+    bool busy;
+    ChatResponse? result;
+    CancellationTokenSource? cancellation;
+    void Stop() => cancellation?.Cancel();
+    async Task Ask() {
+        busy = true; status = "Traitement en cours…"; result = null;
+        using var cts = new CancellationTokenSource(); cancellation = cts;
+        try {
+            using var client = Factory.CreateClient("SmartSearch");
+            using var response = await client.PostAsJsonAsync("api/chat", new ChatRequest(question, mode, model), cts.Token);
+            await response.EnsureApiSuccessAsync(cts.Token);
+            result = await response.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken:cts.Token); status = "Terminé.";
+        } catch (OperationCanceledException) { status = "Requête annulée ou expirée."; }
+        catch (Exception ex) { status = "Erreur : " + ex.Message; }
+        finally { busy = false; cancellation = null; }
+    }
+}

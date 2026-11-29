@@ -1,0 +1,36 @@
+@page "/ollama"
+@rendermode InteractiveServer
+@using SmartSearchAI.Domain
+@inject IHttpClientFactory Factory
+<h1>Ollama Playground</h1>
+<button class="btn btn-outline-primary mb-2" @onclick="LoadModels">Lister les modèles</button>
+<label>Modèle</label><input class="form-control mb-2" list="models" @bind="model" />
+<datalist id="models">@foreach (var m in models) { <option value="@m"></option> }</datalist>
+<label>System prompt</label><textarea class="form-control mb-2" @bind="system"></textarea>
+<label>Prompt</label><textarea class="form-control mb-2" rows="4" @bind="prompt"></textarea>
+<label>Température</label><input class="form-control mb-2" type="number" step="0.1" @bind="temperature" />
+<label>Contexte</label><input class="form-control mb-2" type="number" @bind="context" />
+<label>Keep alive</label><input class="form-control mb-2" @bind="keepAlive" />
+<button class="btn btn-primary" @onclick="Run" disabled="@busy">Exécuter</button>
+<p>@status</p>
+@if (result is not null) { <article class="card p-3"><p style="white-space:pre-wrap">@result.Answer</p><small>@result.PromptTokens tokens entrée · @result.AnswerTokens tokens sortie · @result.ElapsedMs ms</small></article> }
+@code {
+    string model = "qwen2.5:7b", system = "Réponds en français.", prompt = "Explique le RAG.", keepAlive = "-1", status = "";
+    string[] models = [];
+    double temperature = 0.2;
+    int context = 8192;
+    bool busy;
+    LlmResponse? result;
+    async Task LoadModels() {
+        try { using var client = Factory.CreateClient("SmartSearch"); models = await client.GetFromJsonAsync<string[]>("api/models") ?? []; status = "Modèles chargés."; }
+        catch (Exception ex) { status = "Erreur : " + ex.Message; }
+    }
+    async Task Run() {
+        busy = true; status = "Génération…"; result = null;
+        try {
+            using var client = Factory.CreateClient("SmartSearch");
+            using var response = await client.PostAsJsonAsync("api/ollama", new LlmRequest(prompt, model, system, temperature, context, keepAlive));
+            await response.EnsureApiSuccessAsync(); result = await response.Content.ReadFromJsonAsync<LlmResponse>(); status = "Terminé.";
+        } catch (Exception ex) { status = "Erreur : " + ex.Message; } finally { busy = false; }
+    }
+}

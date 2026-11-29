@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="SmartSearchAI.Api/SmartSearchAI.Api.csproj" />
+  <Project Path="SmartSearchAI.Application/SmartSearchAI.Application.csproj" />
+  <Project Path="SmartSearchAI.Domain/SmartSearchAI.Domain.csproj" />
+  <Project Path="SmartSearchAI.Infrastructure/SmartSearchAI.Infrastructure.csproj" />
+  <Project Path="SmartSearchAI.IntegrationTests/SmartSearchAI.IntegrationTests.csproj" />
+  <Project Path="SmartSearchAI.UnitTests/SmartSearchAI.UnitTests.csproj" />
+  <Project Path="SmartSearchAI.Web/SmartSearchAI.Web.csproj" />
+</Solution>

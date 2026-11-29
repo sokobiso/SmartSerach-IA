@@ -1,0 +1,28 @@
+@page "/search"
+@rendermode InteractiveServer
+@using SmartSearchAI.Domain
+@inject IHttpClientFactory Factory
+<h1>Search Playground</h1>
+<input class="form-control mb-2" @bind="query" placeholder="Mots-clés publics uniquement" />
+<input class="form-control mb-2" @bind="engines" placeholder="Moteurs séparés par virgules (facultatif)" />
+<button class="btn btn-primary" @onclick="Search" disabled="@busy">Tester SearXNG</button>
+<p>@status</p>
+@if (result is not null) {
+    <p>@result.Results.Count résultats — @result.ElapsedMs ms</p>
+    @foreach (var warning in result.Warnings) { <p class="text-warning">@warning</p> }
+    @foreach (var s in result.Results) { <article class="card p-3 mb-2"><a href="@s.Url" target="_blank" rel="noopener noreferrer">@s.Title</a><p>@s.Content</p><small>@s.Engine</small></article> }
+    <details><summary>JSON brut</summary><pre style="white-space:pre-wrap">@result.RawJson</pre></details>
+}
+@code {
+    string query = ".NET 10", engines = "", status = "";
+    bool busy;
+    SearchResponse? result;
+    async Task Search() {
+        busy = true; status = "Recherche…"; result = null;
+        try {
+            using var client = Factory.CreateClient("SmartSearch");
+            using var response = await client.PostAsJsonAsync("api/search", new SearchRequest(query, Engines: engines.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)));
+            response.EnsureSuccessStatusCode(); result = await response.Content.ReadFromJsonAsync<SearchResponse>(); status = "Terminé.";
+        } catch (Exception ex) { status = "Erreur : " + ex.Message; } finally { busy = false; }
+    }
+}

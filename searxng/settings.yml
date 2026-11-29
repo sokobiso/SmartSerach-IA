@@ -1,0 +1,8 @@
+use_default_settings: true
+server:
+  secret_key: "local-development-only-change-before-deploying"
+  limiter: false
+search:
+  formats:
+    - html
+    - json
