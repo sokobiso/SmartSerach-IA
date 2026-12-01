@@ -24,6 +24,13 @@ app.Use(async (context, next) =>
         var status = ex.StatusCode == System.Net.HttpStatusCode.BadRequest ? 400 : 502;
         await Results.Problem(title: "Erreur Ollama", detail: ex.Message, statusCode: status).ExecuteAsync(context);
     }
+    catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested && !context.Response.HasStarted)
+    {
+        await Results.Problem(
+            title: "Délai Ollama dépassé",
+            detail: "Le modèle n'a pas terminé sa réponse dans le délai maximal de 5 minutes. Utilisez un modèle plus léger ou davantage de puissance de calcul.",
+            statusCode: StatusCodes.Status504GatewayTimeout).ExecuteAsync(context);
+    }
 });
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapGet("/api/models", (ILlmService s, CancellationToken ct) => s.ModelsAsync(ct));
