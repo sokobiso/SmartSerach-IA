@@ -99,14 +99,19 @@
         try {
             using var client = Factory.CreateClient("SmartSearch");
             var installed = await client.GetFromJsonAsync<string[]>("api/models");
-            if (installed is { Length: > 0 }) models = installed.OrderBy(value => value).ToArray();
+            if (installed is { Length: > 0 }) {
+                models = installed.OrderBy(value => value).ToArray();
+                if (!models.Contains(model, StringComparer.OrdinalIgnoreCase)) model = models[0];
+            }
         } catch (Exception ex) { status = "Modèles Ollama indisponibles : " + ex.Message; }
     }
     async Task OpenConversation(Guid id) {
         try {
             var conversation = await JS.InvokeAsync<BrowserConversation?>("smartSearchConversations.get", id.ToString());
             if (conversation is null) return;
-            conversationId = conversation.Id; history = conversation.History.ToList(); mode = conversation.Mode; model = conversation.Model; result = null; status = "Conversation chargée depuis ce navigateur.";
+            conversationId = conversation.Id; history = conversation.History.ToList(); mode = conversation.Mode;
+            model = models.Contains(conversation.Model, StringComparer.OrdinalIgnoreCase) ? conversation.Model : models[0];
+            result = null; status = "Conversation chargée depuis ce navigateur.";
         } catch (Exception ex) { status = "Erreur : " + ex.Message; }
     }
     async Task DeleteConversation(Guid id) {
