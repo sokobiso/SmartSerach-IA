@@ -2,37 +2,44 @@
 
 Créer un projet Railway vide, puis quatre services reliés au même dépôt GitHub. Garder une seule réplique par service.
 
+Ne pas utiliser l'ancien champ **Config-as-code** : Railway l'a déprécié pour les nouveaux services. Laisser ce champ vide. Chaque service sélectionne son Dockerfile avec la variable `RAILWAY_DOCKERFILE_PATH`.
+
 ## 1. Service `smartsearch-api`
 
-Configurer **Config as Code** avec `/railway.api.json`, puis ajouter :
+Ajouter les variables :
 
 ```text
 PORT=8080
+RAILWAY_DOCKERFILE_PATH=Dockerfile.api
 ASPNETCORE_URLS=http://0.0.0.0:8080
+ASPNETCORE_ENVIRONMENT=Production
 SearXng__Url=http://searxng.railway.internal:8080/
 Ollama__Url=http://ollama.railway.internal:11434/
 ```
 
-Ce service reste privé. Son endpoint de santé est `/health`.
+Ce service reste privé. Dans **Healthcheck Path**, saisir `/health` et utiliser un délai de 300 secondes.
 
 ## 2. Service `smartsearch-web`
 
-Configurer **Config as Code** avec `/railway.web.json`, puis ajouter :
+Ajouter les variables :
 
 ```text
 PORT=8080
+RAILWAY_DOCKERFILE_PATH=Dockerfile.web
 ASPNETCORE_URLS=http://0.0.0.0:8080
+ASPNETCORE_ENVIRONMENT=Production
 Api__Url=http://smartsearch-api.railway.internal:8080/
 ```
 
-Dans **Networking**, générer un domaine public pour ce service uniquement.
+Dans **Healthcheck Path**, saisir `/health` et utiliser un délai de 300 secondes. Dans **Networking**, générer un domaine public pour ce service uniquement.
 
 ## 3. Service `searxng`
 
-Configurer **Config as Code** avec `/railway.searxng.json`, puis ajouter :
+Ajouter les variables :
 
 ```text
 PORT=8080
+RAILWAY_DOCKERFILE_PATH=Dockerfile.searxng
 SEARXNG_PORT=8080
 SEARXNG_BIND_ADDRESS=0.0.0.0
 SEARXNG_BASE_URL=http://searxng.railway.internal:8080/
@@ -45,19 +52,20 @@ Générer `SEARXNG_SECRET` dans PowerShell :
 [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 ```
 
-Ne pas créer de domaine public pour SearXNG.
+Ne pas créer de domaine public pour SearXNG. Dans **Healthcheck Path**, saisir `/healthz` et utiliser un délai de 300 secondes.
 
 ## 4. Service `ollama`
 
-Configurer **Config as Code** avec `/railway.ollama.json`, puis ajouter :
+Ajouter les variables :
 
 ```text
 PORT=11434
+RAILWAY_DOCKERFILE_PATH=Dockerfile.ollama
 OLLAMA_HOST=0.0.0.0:11434
 OLLAMA_MODEL=gemma3:4b
 ```
 
-Attacher un volume Railway au chemin `/root/.ollama`. Le premier démarrage télécharge automatiquement le modèle ; il peut donc prendre plusieurs minutes. Ne pas créer de domaine public pour Ollama.
+Attacher un volume Railway au chemin `/root/.ollama`. Le premier démarrage télécharge automatiquement le modèle ; il peut donc prendre plusieurs minutes. Ne pas créer de domaine public pour Ollama. Dans **Healthcheck Path**, saisir `/api/tags` et utiliser un délai de 900 secondes.
 
 ## 5. Ordre conseillé
 

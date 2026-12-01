@@ -1,5 +1,0 @@
-{
-  "$schema": "https://railway.com/railway.schema.json",
-  "build": { "dockerfilePath": "Dockerfile.api" },
-  "deploy": { "healthcheckPath": "/health", "healthcheckTimeout": 300 }
-}
