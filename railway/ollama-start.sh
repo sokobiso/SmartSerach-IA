@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-MODELS="${OLLAMA_MODELS:-${OLLAMA_MODEL:-gemma3:4b}}"
+MODELS="${OLLAMA_PULL_MODELS:-${OLLAMA_MODEL:-gemma3:4b}}"
 ollama serve &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' INT TERM

@@ -62,13 +62,13 @@ Ajouter les variables :
 PORT=11434
 RAILWAY_DOCKERFILE_PATH=Dockerfile.ollama
 OLLAMA_HOST=0.0.0.0:11434
-OLLAMA_MODELS=gemma3:4b,qwen2.5:3b,llama3.2:3b
+OLLAMA_PULL_MODELS=gemma3:4b,qwen2.5:3b,llama3.2:3b
 OLLAMA_MAX_LOADED_MODELS=1
 OLLAMA_NUM_PARALLEL=1
 OLLAMA_KEEP_ALIVE=-1
 ```
 
-Attacher un volume Railway au chemin `/root/.ollama`. Le premier démarrage télécharge automatiquement les modèles séparés par des virgules dans `OLLAMA_MODELS` ; il peut donc prendre plusieurs minutes. Ne pas créer de domaine public pour Ollama. Dans **Healthcheck Path**, saisir `/api/tags` et utiliser un délai de 900 secondes.
+Attacher un volume Railway au chemin `/root/.ollama`. Le premier démarrage télécharge automatiquement les modèles séparés par des virgules dans `OLLAMA_PULL_MODELS` ; il peut donc prendre plusieurs minutes. Ne pas définir `OLLAMA_MODELS` : ce nom est réservé par Ollama au chemin de stockage. Ne pas créer de domaine public pour Ollama. Dans **Healthcheck Path**, saisir `/api/tags` et utiliser un délai de 900 secondes.
 
 ## 5. Ordre conseillé
 
