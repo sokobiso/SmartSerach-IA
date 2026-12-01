@@ -133,7 +133,7 @@
 @code {
     string system = "Réponds en français avec précision.";
     string prompt = "Explique le RAG en trois phrases.";
-    string keepAlive = "5m";
+    string keepAlive = "-1";
     string status = "", loadError = "";
     string[] models = [];
     readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
