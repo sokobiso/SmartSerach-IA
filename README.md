@@ -7,7 +7,7 @@ Assistant de recherche .NET 10, SearXNG et Ollama. Phase 1 : chat local/web et p
 ```powershell
 . .\setup-cli.ps1
 docker compose up -d searxng
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:3b
 dotnet run --project SmartSearchAI.Api --urls http://localhost:5080
 dotnet run --project SmartSearchAI.Web --urls http://localhost:5090
 ```

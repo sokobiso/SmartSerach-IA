@@ -2,40 +2,141 @@
 @rendermode InteractiveServer
 @using SmartSearchAI.Domain
 @inject IHttpClientFactory Factory
+@inject IJSRuntime JS
 <PageTitle>SmartSearch AI</PageTitle>
-<h1>SmartSearch AI</h1>
-<p class="text-muted">Ton assistant de recherche intelligent.</p>
-<p><a href="search">Search Playground</a> · <a href="ollama">Ollama Playground</a></p>
-<label>Mode</label>
-<select class="form-select mb-3" @bind="mode"><option value="@ChatMode.Local">Local — Ollama</option><option value="@ChatMode.Web">Web — SearXNG + Ollama</option></select>
-<label>Modèle</label><input class="form-control mb-3" @bind="model" />
-<label>Question</label><textarea class="form-control mb-3" rows="4" @bind="question"></textarea>
-@if (mode == ChatMode.Web) { <p class="alert alert-warning">La recherche Web envoie des mots-clés aux moteurs externes. Ne saisis aucune donnée confidentielle.</p> }
-<button class="btn btn-primary" disabled="@busy" @onclick="Ask">Rechercher</button>
-<button class="btn btn-outline-secondary" disabled="@(!busy)" @onclick="Stop">Arrêter</button>
-<p role="status">@status</p>
-@if (result is not null) {
-    <article class="card p-4 mt-3"><div style="white-space:pre-wrap">@result.Answer</div><small>@(result.ElapsedMs/1000) s — @result.SearchQuery</small></article>
-    <h3>Sources</h3>
-    @foreach (var s in result.Sources) { <p><a href="@s.Url" target="_blank" rel="noopener noreferrer">[@s.Id] @s.Title</a> — @s.Engine</p> }
-}
+<div class="chat-shell">
+    <aside class="conversation-sidebar">
+        <button class="new-chat" disabled="@busy" @onclick="NewConversation"><span>＋</span> Nouveau chat</button>
+        <div class="sidebar-heading">Récents</div>
+        @if (loadingConversations) {
+            <p class="sidebar-empty">Chargement…</p>
+        } else if (conversations.Count == 0) {
+            <p class="sidebar-empty">Aucune conversation</p>
+        } else {
+            @foreach (var item in conversations) {
+                <div class="conversation-row @(item.Id == conversationId ? "active" : "")">
+                    <button class="conversation-link" disabled="@busy" @onclick="() => OpenConversation(item.Id)">
+                        <span class="conversation-title">@item.Title</span>
+                        <small>@item.TurnCount échange@(item.TurnCount > 1 ? "s" : "")</small>
+                    </button>
+                    <button class="delete-chat" title="Supprimer" disabled="@busy" @onclick="() => DeleteConversation(item.Id)">×</button>
+                </div>
+            }
+        }
+    </aside>
+
+    <main class="conversation-main">
+        <header class="chat-header">
+            <div><h1>SmartSearch AI</h1><p>Ton assistant de recherche intelligent.</p></div>
+            <nav><a href="search">Search Playground</a><a href="ollama">Ollama Playground</a></nav>
+        </header>
+
+        <section class="message-list">
+            @if (history.Count == 0) {
+                <div class="empty-chat"><h2>Comment puis-je t’aider ?</h2><p>Commence une nouvelle conversation.</p></div>
+            }
+            @foreach (var turn in history) {
+                <article class="message user-message"><strong>Vous</strong><div>@turn.Question</div></article>
+                <article class="message assistant-message"><strong>Assistant</strong><div>@turn.Answer</div></article>
+            }
+            @if (result is not null && (!string.IsNullOrWhiteSpace(result.SearchQuery) || result.Sources.Count > 0)) {
+                <details class="result-details">
+                    <summary>Recherche Web et sources</summary>
+                    @if (!string.IsNullOrWhiteSpace(result.SearchQuery)) { <p><small>Requête : @result.SearchQuery · @(result.SearchCacheHit ? "cache" : "nouvelle recherche") · @(result.ElapsedMs/1000) s</small></p> }
+                    @foreach (var source in result.Sources) { <p><a href="@source.Url" target="_blank" rel="noopener noreferrer">[@source.Id] @source.Title</a> — @source.Engine</p> }
+                </details>
+            }
+        </section>
+
+        <section class="composer">
+            <div class="composer-options">
+                <select class="form-select" aria-label="Mode" @bind="mode"><option value="@ChatMode.Local">Local — Ollama</option><option value="@ChatMode.Web">Web — SearXNG + Ollama</option></select>
+                <select class="form-select" aria-label="Modèle" @bind="model">
+                    @foreach (var availableModel in models) { <option value="@availableModel">@availableModel</option> }
+                </select>
+            </div>
+            <textarea class="form-control" rows="3" placeholder="Écris ton message…" @bind="question"></textarea>
+            @if (mode == ChatMode.Web) { <small class="web-warning">La recherche Web envoie des mots-clés aux moteurs externes. Ne saisis aucune donnée confidentielle.</small> }
+            <div class="composer-actions">
+                <span role="status">@status</span>
+                <div><button class="btn btn-outline-secondary" disabled="@(!busy)" @onclick="Stop">Arrêter</button> <button class="btn btn-primary" disabled="@(busy || string.IsNullOrWhiteSpace(question))" @onclick="Ask">Envoyer</button></div>
+            </div>
+        </section>
+    </main>
+</div>
 @code {
-    string question = "Quelles sont les nouveautés de .NET 10 ?", model = "qwen2.5:7b", status = "";
-    ChatMode mode = ChatMode.Local;
+    string question = "Quelles sont les nouveautés de .NET 10 ?", model = "qwen2.5:3b", status = "";
+    ChatMode mode = ChatMode.Web;
     bool busy;
     ChatResponse? result;
+    Guid? conversationId;
+    List<ConversationTurn> history = [];
+    List<ConversationSummary> conversations = [];
+    string[] models = ["qwen2.5:3b", "qwen2.5:7b-instruct"];
+    bool loadingConversations = true;
     CancellationTokenSource? cancellation;
+    protected override async Task OnInitializedAsync() => await LoadModels();
+    protected override async Task OnAfterRenderAsync(bool firstRender) {
+        if (!firstRender) return;
+        await LoadConversations();
+        StateHasChanged();
+    }
     void Stop() => cancellation?.Cancel();
+    void NewConversation() {
+        conversationId = null; history = []; result = null; question = ""; status = "Nouvelle conversation.";
+    }
+    async Task LoadConversations() {
+        try {
+            var stored = await JS.InvokeAsync<List<BrowserConversation>>("smartSearchConversations.list");
+            conversations = stored
+                .OrderByDescending(item => item.UpdatedAt)
+                .Select(item => new ConversationSummary(item.Id, item.Title, item.UpdatedAt, item.History.Count))
+                .ToList();
+        } catch (Exception ex) { status = "Erreur : " + ex.Message; }
+        finally { loadingConversations = false; }
+    }
+    async Task LoadModels() {
+        try {
+            using var client = Factory.CreateClient("SmartSearch");
+            var installed = await client.GetFromJsonAsync<string[]>("api/models");
+            if (installed is { Length: > 0 }) models = installed.OrderBy(value => value).ToArray();
+        } catch (Exception ex) { status = "Modèles Ollama indisponibles : " + ex.Message; }
+    }
+    async Task OpenConversation(Guid id) {
+        try {
+            var conversation = await JS.InvokeAsync<BrowserConversation?>("smartSearchConversations.get", id.ToString());
+            if (conversation is null) return;
+            conversationId = conversation.Id; history = conversation.History.ToList(); mode = conversation.Mode; model = conversation.Model; result = null; status = "Conversation chargée depuis ce navigateur.";
+        } catch (Exception ex) { status = "Erreur : " + ex.Message; }
+    }
+    async Task DeleteConversation(Guid id) {
+        try {
+            await JS.InvokeVoidAsync("smartSearchConversations.remove", id.ToString());
+            using var client = Factory.CreateClient("SmartSearch");
+            using var response = await client.DeleteAsync($"api/conversations/{id}");
+            if (conversationId == id) NewConversation();
+            await LoadConversations();
+        } catch (Exception ex) { status = "Erreur : " + ex.Message; }
+    }
     async Task Ask() {
         busy = true; status = "Traitement en cours…"; result = null;
         using var cts = new CancellationTokenSource(); cancellation = cts;
         try {
             using var client = Factory.CreateClient("SmartSearch");
-            using var response = await client.PostAsJsonAsync("api/chat", new ChatRequest(question, mode, model), cts.Token);
+            using var response = await client.PostAsJsonAsync("api/chat", new ChatRequest(question, mode, model, ConversationId: conversationId, History: history), cts.Token);
             await response.EnsureApiSuccessAsync(cts.Token);
-            result = await response.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken:cts.Token); status = "Terminé.";
+            result = await response.Content.ReadFromJsonAsync<ChatResponse>(cancellationToken:cts.Token);
+            if (result is not null) {
+                conversationId = result.ConversationId; history = result.History.ToList(); question = "";
+                var title = history.FirstOrDefault()?.Question?.Trim() ?? "Nouvelle conversation";
+                if (title.Length > 60) title = title[..57] + "...";
+                await JS.InvokeVoidAsync("smartSearchConversations.put", new BrowserConversation(result.ConversationId, title, DateTimeOffset.UtcNow, mode, model, history));
+            }
+            await LoadConversations();
+            status = "Terminé.";
         } catch (OperationCanceledException) { status = "Requête annulée ou expirée."; }
         catch (Exception ex) { status = "Erreur : " + ex.Message; }
         finally { busy = false; cancellation = null; }
     }
+    public sealed record BrowserConversation(Guid Id, string Title, DateTimeOffset UpdatedAt, ChatMode Mode, string Model, List<ConversationTurn> History);
 }

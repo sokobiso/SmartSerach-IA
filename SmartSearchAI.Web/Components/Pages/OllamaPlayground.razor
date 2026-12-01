@@ -15,7 +15,7 @@
 <p>@status</p>
 @if (result is not null) { <article class="card p-3"><p style="white-space:pre-wrap">@result.Answer</p><small>@result.PromptTokens tokens entrée · @result.AnswerTokens tokens sortie · @result.ElapsedMs ms</small></article> }
 @code {
-    string model = "qwen2.5:7b", system = "Réponds en français.", prompt = "Explique le RAG.", keepAlive = "-1", status = "";
+    string model = "qwen2.5:3b", system = "Réponds en français.", prompt = "Explique le RAG.", keepAlive = "-1", status = "";
     string[] models = [];
     double temperature = 0.2;
     int context = 8192;

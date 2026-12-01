@@ -6,3 +6,27 @@ search:
   formats:
     - html
     - json
+
+engines:
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
+    disabled: true
+  - name: google cse
+    engine: google_cse
+    shortcut: goc
+    disabled: false
+  - name: bing
+    engine: bing
+    shortcut: bi
+    disabled: false
+  - name: brave
+    engine: brave
+    shortcut: br
+    categories: [general, web]
+    disabled: false
+  - name: qwant
+    engine: qwant
+    shortcut: qw
+    categories: [general, web]
+    disabled: true
