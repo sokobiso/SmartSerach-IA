@@ -1,36 +1,196 @@
 @page "/ollama"
 @rendermode InteractiveServer
+@using System.Diagnostics
 @using SmartSearchAI.Domain
 @inject IHttpClientFactory Factory
-<h1>Ollama Playground</h1>
-<button class="btn btn-outline-primary mb-2" @onclick="LoadModels">Lister les modèles</button>
-<label>Modèle</label><input class="form-control mb-2" list="models" @bind="model" />
-<datalist id="models">@foreach (var m in models) { <option value="@m"></option> }</datalist>
-<label>System prompt</label><textarea class="form-control mb-2" @bind="system"></textarea>
-<label>Prompt</label><textarea class="form-control mb-2" rows="4" @bind="prompt"></textarea>
-<label>Température</label><input class="form-control mb-2" type="number" step="0.1" @bind="temperature" />
-<label>Contexte</label><input class="form-control mb-2" type="number" @bind="context" />
-<label>Keep alive</label><input class="form-control mb-2" @bind="keepAlive" />
-<button class="btn btn-primary" @onclick="Run" disabled="@busy">Exécuter</button>
-<p>@status</p>
-@if (result is not null) { <article class="card p-3"><p style="white-space:pre-wrap">@result.Answer</p><small>@result.PromptTokens tokens entrée · @result.AnswerTokens tokens sortie · @result.ElapsedMs ms</small></article> }
-@code {
-    string model = "qwen2.5:3b", system = "Réponds en français.", prompt = "Explique le RAG.", keepAlive = "-1", status = "";
-    string[] models = [];
-    double temperature = 0.2;
-    int context = 8192;
-    bool busy;
-    LlmResponse? result;
-    async Task LoadModels() {
-        try { using var client = Factory.CreateClient("SmartSearch"); models = await client.GetFromJsonAsync<string[]>("api/models") ?? []; status = "Modèles chargés."; }
-        catch (Exception ex) { status = "Erreur : " + ex.Message; }
+
+<PageTitle>Test des modèles Ollama</PageTitle>
+
+<div class="ollama-lab">
+    <header class="lab-header">
+        <div>
+            <p class="eyebrow">OLLAMA LAB</p>
+            <h1>Comparer les modèles</h1>
+            <p>Teste la disponibilité, la vitesse et la qualité des modèles installés avec le même prompt.</p>
+        </div>
+        <button class="btn btn-outline-primary" disabled="@(busy || loading)" @onclick="LoadModels">
+            @(loading ? "Vérification…" : "Actualiser")
+        </button>
+    </header>
+
+    <section class="panel model-panel">
+        <div class="section-title">
+            <div><h2>Modèles disponibles</h2><p>@AvailabilityText</p></div>
+            @if (models.Length > 0) {
+                <div class="selection-actions">
+                    <button type="button" disabled="@busy" @onclick="SelectAll">Tout sélectionner</button>
+                    <button type="button" disabled="@busy" @onclick="ClearSelection">Effacer</button>
+                </div>
+            }
+        </div>
+
+        @if (loading) {
+            <div class="empty-state">Connexion à Ollama en cours…</div>
+        } else if (!string.IsNullOrWhiteSpace(loadError)) {
+            <div class="availability-error"><strong>Ollama indisponible</strong><span>@loadError</span></div>
+        } else if (models.Length == 0) {
+            <div class="empty-state">Aucun modèle n'est installé sur Ollama.</div>
+        } else {
+            <div class="model-grid">
+                @foreach (var availableModel in models) {
+                    var test = FindResult(availableModel);
+                    <label class="model-card @(selected.Contains(availableModel) ? "selected" : "")">
+                        <input type="checkbox" checked="@selected.Contains(availableModel)" disabled="@busy"
+                               @onchange="eventArgs => ToggleModel(availableModel, eventArgs)" />
+                        <span class="model-card-main">
+                            <strong>@availableModel</strong>
+                            <small>Installé sur Ollama</small>
+                        </span>
+                        @if (test is null) {
+                            <span class="badge available">Disponible</span>
+                        } else if (test.Success) {
+                            <span class="badge success">@FormatDuration(test.ElapsedMs)</span>
+                        } else {
+                            <span class="badge failed">Échec</span>
+                        }
+                    </label>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="panel test-panel">
+        <div class="section-title"><div><h2>Scénario de test</h2><p>Les modèles sélectionnés recevront exactement les mêmes paramètres.</p></div></div>
+        <div class="field">
+            <label for="system-prompt">Instruction système</label>
+            <textarea id="system-prompt" rows="2" @bind="system" disabled="@busy"></textarea>
+        </div>
+        <div class="field">
+            <label for="user-prompt">Prompt de test</label>
+            <textarea id="user-prompt" rows="4" @bind="prompt" disabled="@busy"></textarea>
+        </div>
+        <div class="settings-grid">
+            <div class="field">
+                <label for="temperature">Température</label>
+                <input id="temperature" type="number" min="0" max="2" step="0.1" @bind="temperature" disabled="@busy" />
+            </div>
+            <div class="field">
+                <label for="context">Contexte</label>
+                <select id="context" @bind="context" disabled="@busy">
+                    <option value="2048">2 048 tokens</option>
+                    <option value="4096">4 096 tokens</option>
+                    <option value="8192">8 192 tokens</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="keep-alive">Maintien en mémoire</label>
+                <select id="keep-alive" @bind="keepAlive" disabled="@busy">
+                    <option value="0">Décharger après le test</option>
+                    <option value="5m">5 minutes</option>
+                    <option value="30m">30 minutes</option>
+                    <option value="-1">Toujours</option>
+                </select>
+            </div>
+        </div>
+        <div class="run-bar">
+            <span role="status">@status</span>
+            <div>
+                @if (busy) { <button class="btn btn-outline-secondary" @onclick="Stop">Arrêter</button> }
+                <button class="btn btn-primary" disabled="@(busy || loading || selected.Count == 0 || string.IsNullOrWhiteSpace(prompt))" @onclick="RunSelected">
+                    @(busy ? $"Test {completedTests + 1}/{selected.Count}…" : $"Tester {selected.Count} modèle{(selected.Count > 1 ? "s" : "")}")
+                </button>
+            </div>
+        </div>
+    </section>
+
+    @if (results.Count > 0) {
+        <section class="results-section">
+            <div class="section-title"><div><h2>Résultats</h2><p>Comparaison effectuée sur cette requête.</p></div></div>
+            <div class="results-grid">
+                @foreach (var test in results) {
+                    <article class="result-card @(test.Success ? "" : "error")">
+                        <header>
+                            <div><h3>@test.Model</h3><span class="badge @(test.Success ? "success" : "failed")">@(test.Success ? "Réponse reçue" : "Indisponible")</span></div>
+                            <strong>@FormatDuration(test.ElapsedMs)</strong>
+                        </header>
+                        @if (test.Success && test.Response is not null) {
+                            <div class="metrics">
+                                <span><strong>@test.Response.PromptTokens</strong> entrée</span>
+                                <span><strong>@test.Response.AnswerTokens</strong> sortie</span>
+                                <span><strong>@TokensPerSecond(test)</strong> tokens/s</span>
+                            </div>
+                            <p class="answer">@test.Response.Answer</p>
+                        } else {
+                            <p class="error-message">@test.Error</p>
+                        }
+                    </article>
+                }
+            </div>
+        </section>
     }
-    async Task Run() {
-        busy = true; status = "Génération…"; result = null;
+</div>
+
+@code {
+    string system = "Réponds en français avec précision.";
+    string prompt = "Explique le RAG en trois phrases.";
+    string keepAlive = "5m";
+    string status = "", loadError = "";
+    string[] models = [];
+    readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<ModelTest> results = [];
+    double temperature = 0.2;
+    int context = 4096, completedTests;
+    bool busy, loading = true;
+    CancellationTokenSource? cancellation;
+
+    string AvailabilityText => loadError.Length > 0 ? "Connexion impossible" : $"{models.Length} modèle{(models.Length > 1 ? "s" : "")} installé{(models.Length > 1 ? "s" : "")}";
+    protected override async Task OnInitializedAsync() => await LoadModels();
+
+    async Task LoadModels() {
+        loading = true; loadError = ""; status = "";
         try {
             using var client = Factory.CreateClient("SmartSearch");
-            using var response = await client.PostAsJsonAsync("api/ollama", new LlmRequest(prompt, model, system, temperature, context, keepAlive));
-            await response.EnsureApiSuccessAsync(); result = await response.Content.ReadFromJsonAsync<LlmResponse>(); status = "Terminé.";
-        } catch (Exception ex) { status = "Erreur : " + ex.Message; } finally { busy = false; }
+            models = (await client.GetFromJsonAsync<string[]>("api/models") ?? []).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value).ToArray();
+            selected.RemoveWhere(value => !models.Contains(value, StringComparer.OrdinalIgnoreCase));
+            if (selected.Count == 0 && models.Length > 0) selected.Add(models[0]);
+            status = "Disponibilité mise à jour.";
+        } catch (Exception ex) {
+            models = []; selected.Clear(); loadError = ex.Message; status = "Ollama est indisponible.";
+        } finally { loading = false; }
     }
+
+    void ToggleModel(string name, ChangeEventArgs eventArgs) { if (eventArgs.Value is true) selected.Add(name); else selected.Remove(name); }
+    void SelectAll() { foreach (var availableModel in models) selected.Add(availableModel); }
+    void ClearSelection() => selected.Clear();
+    void Stop() => cancellation?.Cancel();
+    ModelTest? FindResult(string name) => results.LastOrDefault(item => item.Model.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    async Task RunSelected() {
+        var modelsToTest = models.Where(selected.Contains).ToArray();
+        if (modelsToTest.Length == 0) return;
+        busy = true; completedTests = 0; results.Clear(); status = "Démarrage des tests…";
+        using var cts = new CancellationTokenSource(); cancellation = cts;
+        try {
+            foreach (var model in modelsToTest) {
+                status = $"Test de {model}…";
+                var timer = Stopwatch.StartNew();
+                try {
+                    using var client = Factory.CreateClient("SmartSearch");
+                    using var response = await client.PostAsJsonAsync("api/ollama", new LlmRequest(prompt, model, system, temperature, context, keepAlive), cts.Token);
+                    await response.EnsureApiSuccessAsync(cts.Token);
+                    var llmResponse = await response.Content.ReadFromJsonAsync<LlmResponse>(cancellationToken: cts.Token);
+                    results.Add(new(model, llmResponse, timer.Elapsed.TotalMilliseconds, null));
+                } catch (OperationCanceledException) when (cts.IsCancellationRequested) { throw; }
+                catch (Exception ex) { results.Add(new(model, null, timer.Elapsed.TotalMilliseconds, ex.Message)); }
+                completedTests++;
+                StateHasChanged();
+            }
+            status = $"{results.Count(item => item.Success)}/{results.Count} modèles disponibles.";
+        } catch (OperationCanceledException) { status = "Comparaison arrêtée."; }
+        finally { busy = false; cancellation = null; }
+    }
+
+    static string FormatDuration(double milliseconds) => milliseconds < 1_000 ? $"{milliseconds:0} ms" : $"{milliseconds / 1_000:0.0} s";
+    static string TokensPerSecond(ModelTest test) => test.Response is null || test.ElapsedMs <= 0 ? "0" : (test.Response.AnswerTokens / (test.ElapsedMs / 1_000)).ToString("0.0");
+    sealed record ModelTest(string Model, LlmResponse? Response, double ElapsedMs, string? Error) { public bool Success => Response is not null && Error is null; }
 }

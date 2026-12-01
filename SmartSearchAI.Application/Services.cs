@@ -85,18 +85,7 @@ public sealed class ChatService(ISearchProvider search, ILlmService llm, IPrompt
         LlmResponse? answer = null;
         var system = $"Réponds dans la langue de la question. Utilise l'historique de la conversation pour résoudre les pronoms, références implicites et sujets omis. Ne demande pas à l'utilisateur de répéter un sujet déjà établi. Ne devine et n'invente jamais. Si tes connaissances et le contexte sont insuffisants, réponds exactement : {InsufficientInformation} Rédige uniquement des paragraphes ordinaires en texte simple, sans titre, liste, tableau, gras, Markdown ni section de sources. Par défaut, réponds par un résumé de 200 caractères maximum, sauf si l'utilisateur demande explicitement davantage de détails.";
         if (request.Mode == ChatMode.Web) {
-            var correctionInput = history.Count == 0
-                ? request.Question.Trim()
-                : BuildConversationContext(history, request.Question.Trim());
-            var correction = await llm.GenerateAsync(new(
-                correctionInput,
-                request.Model,
-                "Corrige les fautes d'orthographe et de grammaire de la question actuelle. Si elle dépend clairement de l'historique (par exemple 'plus de détails', 'et pour lui ?' ou un pronom), rends-la autonome en reprenant uniquement le dernier sujet explicitement établi dans l'historique. N'invente aucun autre sujet, concept ou mot-clé. Conserve exactement les versions, nombres, sigles et termes techniques. Retourne uniquement la question autonome corrigée, sans explication ni guillemets.",
-                0), ct);
-            query = DecodeCorrectedQuery(correction.Answer);
-            if (string.IsNullOrWhiteSpace(query)) query = request.Question.Trim();
-            query = query[..Math.Min(query.Length, 300)];
-            contextualQuestion = BuildConversationContext(history, query);
+            contextualQuestion = BuildConversationContext(history, request.Question.Trim());
             if (!IsTimeSensitive(request.Question)) {
                 var knowledgeCheck = await llm.GenerateAsync(new(
                     contextualQuestion,
@@ -109,6 +98,15 @@ public sealed class ChatService(ISearchProvider search, ILlmService llm, IPrompt
                 }
             }
             if (answer is null) {
+                var correction = await llm.GenerateAsync(new(
+                    contextualQuestion,
+                    request.Model,
+                    "Corrige les fautes d'orthographe et de grammaire de la question actuelle. Si elle dépend clairement de l'historique (par exemple 'plus de détails', 'et pour lui ?' ou un pronom), rends-la autonome en reprenant uniquement le dernier sujet explicitement établi dans l'historique. N'invente aucun autre sujet, concept ou mot-clé. Conserve exactement les versions, nombres, sigles et termes techniques. Retourne uniquement la question autonome corrigée, sans explication ni guillemets.",
+                    0), ct);
+                query = DecodeCorrectedQuery(correction.Answer);
+                if (string.IsNullOrWhiteSpace(query)) query = request.Question.Trim();
+                query = query[..Math.Min(query.Length, 300)];
+                contextualQuestion = BuildConversationContext(history, query);
                 var cachedSearch = await conversations.FindRelevantSearchAsync(conversationId, query!, request.Mode, ct);
                 if (cachedSearch is not null) {
                     sources = cachedSearch.Results;
