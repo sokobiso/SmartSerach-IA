@@ -1,0 +1,5 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": { "dockerfilePath": "Dockerfile.searxng" },
+  "deploy": { "healthcheckPath": "/healthz", "healthcheckTimeout": 300 }
+}

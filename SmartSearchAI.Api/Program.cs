@@ -1,8 +1,11 @@
 using SmartSearchAI.Application;
 using SmartSearchAI.Domain;
 using SmartSearchAI.Infrastructure;
+using Microsoft.AspNetCore.HttpOverrides;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddProblemDetails();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
 builder.Services.AddHttpClient<ISearchProvider, SearXngSearchProvider>(c => { c.BaseAddress = new Uri(builder.Configuration["SearXng:Url"] ?? "http://localhost:8087/"); c.Timeout = TimeSpan.FromSeconds(30); });
 builder.Services.AddHttpClient<ILlmService, OllamaService>(c => { c.BaseAddress = new Uri(builder.Configuration["Ollama:Url"] ?? "http://localhost:11434/"); c.Timeout = TimeSpan.FromMinutes(5); });
 builder.Services.AddHttpClient<IWebContentService, SafeWebContentService>(c => { c.Timeout = TimeSpan.FromSeconds(25); c.DefaultRequestHeaders.UserAgent.ParseAdd("SmartSearchAI/1.0"); })
@@ -11,6 +14,7 @@ builder.Services.AddSingleton<IPromptBuilder, PromptBuilder>();
 builder.Services.AddSingleton<IConversationStore, InMemoryConversationStore>();
 builder.Services.AddScoped<ChatService>();
 var app = builder.Build();
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {

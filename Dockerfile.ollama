@@ -1,0 +1,4 @@
+FROM ollama/ollama:latest
+COPY railway/ollama-start.sh /usr/local/bin/ollama-start
+RUN chmod +x /usr/local/bin/ollama-start
+ENTRYPOINT ["/usr/local/bin/ollama-start"]
