@@ -477,15 +477,18 @@ public sealed class PlaywrightSearchProvider : IPlaywrightSearchProvider, IHoste
 public sealed class SearXngSearchProvider(HttpClient client) : ISearchProvider {
     public async Task<SearchResponse> SearchAsync(SearchRequest request, CancellationToken ct) {
         if (request.Engines is { Length: > 0 })
-            return await SearchOnceAsync(request, ct);
+            return await TrySearchOnceAsync(request, ct);
         var timer = Stopwatch.StartNew();
-        var google = await SearchOnceAsync(request with { Engines = ["google cse"] }, ct);
+        var google = await TrySearchOnceAsync(request with { Engines = ["google cse"] }, ct);
         if (google.Results.Count > 0)
             return google with { ElapsedMs = timer.Elapsed.TotalMilliseconds };
-        var brave = await SearchOnceAsync(request with { Engines = ["brave"] }, ct);
+        var brave = await TrySearchOnceAsync(request with { Engines = ["brave"] }, ct);
         
         if (brave.Results.Count > 0)
-            return brave;
+            return brave with {
+                ElapsedMs = timer.Elapsed.TotalMilliseconds,
+                Warnings = google.Warnings.Concat(brave.Warnings).Distinct().ToArray()
+            };
 
         return new SearchResponse(
             [],
@@ -494,14 +497,30 @@ public sealed class SearXngSearchProvider(HttpClient client) : ISearchProvider {
             google.Warnings.Concat(brave.Warnings).Distinct().ToArray());
     }
 
+    private async Task<SearchResponse> TrySearchOnceAsync(SearchRequest request, CancellationToken ct) {
+        var timer = Stopwatch.StartNew();
+        try {
+            return await SearchOnceAsync(request, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException) {
+            var engine = request.Engines is { Length: > 0 } ? string.Join(", ", request.Engines) : "SearXNG";
+            return new SearchResponse([], "", timer.Elapsed.TotalMilliseconds, [$"{engine} indisponible : {ex.Message}"]);
+        }
+    }
+
     private async Task<SearchResponse> SearchOnceAsync(SearchRequest request, CancellationToken ct) {
         var timer = Stopwatch.StartNew();
         var path = $"search?format=json&q={Uri.EscapeDataString(request.Query)}&language={Uri.EscapeDataString(request.Language)}&safesearch={Math.Clamp(request.SafeSearch, 0, 2)}";
         if (request.TimeRange is "day" or "month" or "year") path += "&time_range=" + request.TimeRange;
         if (request.Engines is { Length: > 0 }) path += "&engines=" + Uri.EscapeDataString(string.Join(",", request.Engines));
         using var response = await client.GetAsync(path, ct);
-        response.EnsureSuccessStatusCode();
         var raw = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode) {
+            var detail = raw.Length == 0 ? response.ReasonPhrase ?? "erreur inconnue" : Regex.Replace(raw, @"\s+", " ").Trim();
+            if (detail.Length > 300) detail = detail[..300] + "...";
+            throw new HttpRequestException($"SearXNG HTTP {(int)response.StatusCode} : {detail}", null, response.StatusCode);
+        }
         using var doc = JsonDocument.Parse(raw);
         var results = new List<SearchResult>();
         string Field(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
