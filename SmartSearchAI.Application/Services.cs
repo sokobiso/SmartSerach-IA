@@ -83,7 +83,7 @@ public sealed class ChatService(ISearchProvider search, ILlmService llm, IPrompt
         var searchCacheHit = false;
         var prompt = contextualQuestion;
         LlmResponse? answer = null;
-        var system = $"Réponds dans la langue de la question. Utilise l'historique de la conversation pour résoudre les pronoms, références implicites et sujets omis. Ne demande pas à l'utilisateur de répéter un sujet déjà établi. Ne devine et n'invente jamais. Si tes connaissances et le contexte sont insuffisants, réponds exactement : {InsufficientInformation} Rédige uniquement des paragraphes ordinaires en texte simple, sans titre, liste, tableau, gras, Markdown ni section de sources. Par défaut, réponds par un résumé de 200 caractères maximum, sauf si l'utilisateur demande explicitement davantage de détails.";
+        var system = $"Réponds dans la langue de la question. Utilise l'historique de la conversation pour résoudre les pronoms, références implicites et sujets omis. Ne demande pas à l'utilisateur de répéter un sujet déjà établi. Ne devine et n'invente jamais. Si tes connaissances et le contexte sont insuffisants, réponds exactement : {InsufficientInformation} Rédige uniquement du texte simple en trois phrases maximum, sans titre, liste, tableau, gras, Markdown ni section de sources. Ne tronque pas une phrase et adapte la longueur au niveau de détail demandé par l'utilisateur.";
         if (request.Mode == ChatMode.Web) {
             contextualQuestion = BuildConversationContext(history, request.Question.Trim());
             if (!IsTimeSensitive(request.Question)) {
@@ -133,9 +133,7 @@ public sealed class ChatService(ISearchProvider search, ILlmService llm, IPrompt
             }
         }
         answer ??= await llm.GenerateAsync(new(prompt, request.Model, system), ct);
-        var cleaned = CleanAnswer(answer.Answer);
-        if (!RequestsDetailedAnswer(request.Question))
-            cleaned = LimitSummary(cleaned, 200);
+        var cleaned = LimitSentences(CleanAnswer(answer.Answer), 3);
         history = await conversations.AppendAsync(conversationId, new(request.Question.Trim(), cleaned, DateTimeOffset.UtcNow), ct);
         return new(conversationId, cleaned, sources, query, searchCacheHit, timer.Elapsed.TotalMilliseconds, history);
     }
@@ -171,15 +169,12 @@ public sealed class ChatService(ISearchProvider search, ILlmService llm, IPrompt
         return string.Join("\n\n", paragraphs);
     }
 
-    private static bool RequestsDetailedAnswer(string question) =>
-        Regex.IsMatch(question, @"\b(plus\s+de\s+d[ée]tails?|d[ée]taille(?:r|z)?|explique(?:r|z)?\s+(?:en\s+)?d[ée]tail|d[ée]veloppe(?:r|z)?|approfondi(?:r|ssez)?|r[ée]ponse\s+compl[èe]te|version\s+longue|exhaustif|detailed?|in\s+depth|full\s+(?:answer|explanation))\b", RegexOptions.IgnoreCase);
-
-    private static string LimitSummary(string answer, int maximumLength) {
-        if (answer.Length <= maximumLength) return answer;
-        var candidate = answer[..(maximumLength - 3)].TrimEnd();
-        var lastSpace = candidate.LastIndexOf(' ');
-        if (lastSpace >= maximumLength / 2) candidate = candidate[..lastSpace].TrimEnd();
-        return candidate + "...";
+    private static string LimitSentences(string answer, int maximumSentences) {
+        var sentences = Regex.Split(answer, @"(?<=[.!?…])\s+")
+            .Select(sentence => sentence.Trim())
+            .Where(sentence => sentence.Length > 0)
+            .Take(maximumSentences);
+        return string.Join(" ", sentences);
     }
 
     private static bool IsTimeSensitive(string question) =>
